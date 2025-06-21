@@ -1,16 +1,16 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
-import { CheckCircle2, Download } from "lucide-react"
-import jsPDF from "jspdf" // For PDF generation
+import { CheckCircle2 } from "lucide-react"
+import jsPDF from "jspdf"
+import { useState, useEffect, useMemo } from "react"
+import PdfPreviewer from "@/components/ui/pdf-previewer" // Import the new component
 
 interface ClaimGeneratedScreenProps {
   onAnalyzeAnother: () => void
-  // Potentially pass data from previous steps here for a more dynamic report
-  // For now, we'll use mock data within the component.
 }
 
-// Mock data that would ideally come from previous steps or a global state
+// Mock data (ideally from previous steps/global state)
 const mockClaimData = {
   projectName: "Highway Extension Phase 2",
   contractorName: "EOT Construction Ltd.",
@@ -25,7 +25,7 @@ const mockClaimData = {
   evidence: ["Email Correspondence dated Feb 28, 2024", "Site Diary Entry March 1, 2024"],
 }
 
-const generateMockReportContent = (data: typeof mockClaimData) => {
+const generateMockReportContent = (data: typeof mockClaimData): string => {
   return `
 EXTENSION OF TIME CLAIM
 ------------------------------------------------------------------------------
@@ -64,40 +64,72 @@ We formally request an Extension of Time of ${data.eotDays} calendar days, adjus
 Sincerely,
 ${data.contractorName}
 Project Management Team
+
+--- Page Break (Example) ---
+
+APPENDIX A: DETAILED TIMELINE ANALYSIS
+[Placeholder for detailed timeline chart or data]
+
+This section would typically include a Gantt chart snippet or a table showing the original vs. actual dates for key activities affected by the delay. For example:
+Activity ID | Description                 | Original Start | Original Finish | Actual Start | Actual Finish | Delay (Days)
+------------|-----------------------------|----------------|-----------------|--------------|---------------|-------------
+A1340       | Foundation Pour Zone 3      | Mar 1, 2024    | Mar 10, 2024    | Mar 1, 2024  | Mar 25, 2024  | 15
+A1350       | Rebar Installation Zone 3   | Feb 20, 2024   | Feb 28, 2024    | Feb 20, 2024 | Mar 15, 2024  | 15 (due to approval)
+... more activities ...
+
+The analysis demonstrates how the delay to A1350 (Rebar Inspection Approval) directly pushed out A1340 and subsequent critical path activities.
+
+--- Page Break (Example) ---
+
+APPENDIX B: SUPPORTING DOCUMENTATION LIST
+1. Email from Client dated Feb 28, 2024, requesting additional design review prior to rebar inspection.
+2. Site Diary Entry for March 1, 2024, noting inability to proceed with foundation pour due to pending approval.
+3. Photographic evidence of site conditions during the delay period (if applicable).
+4. Relevant sections of the project schedule (.xer file excerpt if needed, or critical path report).
+5. Correspondence log related to the delay event.
+
+(Actual documents would be attached in a full submission)
   `.trim()
 }
 
 export default function ClaimGeneratedScreen({ onAnalyzeAnother }: ClaimGeneratedScreenProps) {
-  const reportContent = generateMockReportContent(mockClaimData)
-  const reportPreviewLines = reportContent.split("\n").slice(0, 15).join("\n") // Show first 15 lines for preview
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null)
+  const [generatedAt] = useState(new Date()) // Set once on component mount
 
-  const handleDownloadPdf = () => {
-    const doc = new jsPDF({
-      orientation: "p",
-      unit: "mm",
-      format: "a4",
-    })
+  const reportContent = useMemo(() => generateMockReportContent(mockClaimData), [])
 
+  // Approximate page count based on lines (very rough estimate)
+  const pageCount = useMemo(() => Math.max(1, Math.ceil(reportContent.split("\n").length / 50)), [reportContent])
+
+  useEffect(() => {
+    const doc = new jsPDF({ orientation: "p", unit: "mm", format: "a4" })
     doc.setFont("Helvetica", "normal")
     doc.setFontSize(10)
 
-    // Split content into lines and handle page breaks
-    const lines = doc.splitTextToSize(reportContent, 180) // 180mm width within A4 margins
-    const pageHeight = doc.internal.pageSize.height - 20 // Page height with margin
-    let y = 15 // Initial Y position with margin
+    const lines = doc.splitTextToSize(reportContent, 180)
+    const pageHeight = doc.internal.pageSize.height - 20
+    let y = 15
 
-    lines.forEach((line: string) => {
-      if (y + 5 > pageHeight) {
-        // Check if new page is needed (5mm per line approx)
+    lines.forEach((line: string, index: number) => {
+      if (y + 7 > pageHeight && index < lines.length - 1) {
+        // Check if new page is needed (7mm per line)
         doc.addPage()
-        y = 15 // Reset Y for new page
+        y = 15
       }
-      doc.text(line, 15, y) // 15mm left margin
-      y += 7 // Line height
+      doc.text(line, 15, y)
+      y += 7
     })
 
-    doc.save("EOT_Claim_Report.pdf")
-  }
+    const pdfBlob = doc.output("blob")
+    const url = URL.createObjectURL(pdfBlob)
+    setPdfBlobUrl(url)
+
+    return () => {
+      if (url) {
+        URL.revokeObjectURL(url)
+      }
+    }
+  }, [reportContent])
 
   return (
     <>
@@ -107,39 +139,26 @@ export default function ClaimGeneratedScreen({ onAnalyzeAnother }: ClaimGenerate
         <p className="text-body-lg font-medium text-success-banner-text">EOT claim generated successfully</p>
       </div>
 
-      {/* Claim Preview Card */}
-      <div className="bg-white border border-border-neutral rounded-lg p-24 md:p-32 shadow-card mb-24">
-        <div className="h-auto md:h-300 border border-dashed border-border-neutral rounded-md flex flex-col items-center justify-start bg-gray-50 p-16 overflow-hidden relative">
-          {/* Blurred overlay effect (optional, can be enhanced with CSS) */}
-          {/* <div className="absolute inset-0 backdrop-blur-sm z-10"></div> */}
-
-          <div className="w-full max-w-xl bg-white p-12 shadow-lg relative z-0">
-            {" "}
-            {/* Ensure content is above blur if used */}
-            <div className="h-20 bg-gray-200 mb-8 flex items-center justify-center text-sm text-gray-500">
-              [Your Company Letterhead Area]
-            </div>
-            <h1 className="text-center font-bold text-body-lg text-text-primary mb-2">EXTENSION OF TIME CLAIM</h1>
-            <p className="text-center font-semibold text-body-reg text-primary-blue mb-8">
-              {mockClaimData.eotDays} Calendar Days
-            </p>
-            <pre className="whitespace-pre-wrap break-words text-xs text-gray-700 leading-relaxed overflow-y-auto max-h-[180px] md:max-h-[none] p-4 bg-gray-50 rounded">
-              {reportPreviewLines}
-              {reportContent.split("\n").length > 15 && "\n..."}
-            </pre>
-          </div>
-          <p className="mt-8 text-body-sm text-text-secondary">Mock PDF Preview</p>
+      {/* New PDF Previewer */}
+      {pdfBlobUrl ? (
+        <PdfPreviewer
+          pdfBlobUrl={pdfBlobUrl}
+          title="Extension of Time Claim"
+          pageCount={pageCount}
+          generatedAt={generatedAt}
+          reportContentForPreview={reportContent}
+        />
+      ) : (
+        <div className="bg-white rounded-lg p-32 shadow-card mb-24 text-center">
+          <p>Generating PDF preview...</p>
         </div>
-      </div>
+      )}
 
-      {/* Download Section */}
-      <div className="bg-white border border-border-neutral rounded-lg p-24 md:p-32 shadow-card mb-24">
+      {/* Download Section (Simplified as download is now in PdfPreviewer header) */}
+      <div className="bg-white border border-border-neutral rounded-lg p-24 md:p-32 shadow-card my-24">
         <h3 className="text-h3 font-semibold text-text-primary">Your EOT Claim is Ready</h3>
-        <p className="text-body-reg text-text-secondary mb-16">
-          {/* Dynamically count pages (approximate) */}
-          {Math.ceil(reportContent.length / 1500)}-page professional claim document
-        </p>
-        <ul className="space-y-8 mb-24">
+        <p className="text-body-reg text-text-secondary mb-16">{pageCount}-page professional claim document</p>
+        <ul className="space-y-8 mb-16">
           {[
             "FIDIC-compliant format (mocked)",
             "Full contractual analysis (mocked)",
@@ -152,13 +171,9 @@ export default function ClaimGeneratedScreen({ onAnalyzeAnother }: ClaimGenerate
             </li>
           ))}
         </ul>
-        <Button
-          onClick={handleDownloadPdf}
-          className="w-full h-48 bg-primary-blue text-white hover:bg-primary-blue-hover text-body-lg font-medium rounded-md"
-        >
-          <Download className="w-20 h-20 mr-8" />
-          Download EOT Claim (PDF)
-        </Button>
+        <p className="text-sm text-text-secondary">
+          You can download the PDF using the "Download PDF" button in the document viewer above.
+        </p>
       </div>
 
       {/* Next Steps Card */}
