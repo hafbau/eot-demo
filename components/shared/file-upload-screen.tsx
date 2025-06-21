@@ -7,11 +7,11 @@ import { Button } from "@/components/ui/button"
 import { UploadCloud, FileText, Loader2, XCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-interface UploadScheduleScreenProps {
+interface FileUploadScreenProps {
   onContinue: () => void
 }
 
-export default function UploadScheduleScreen({ onContinue }: UploadScheduleScreenProps) {
+export default function FileUploadScreen({ onContinue }: FileUploadScreenProps) {
   const [file, setFile] = useState<File | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [isLoading, setIsLoading] = useState(false)

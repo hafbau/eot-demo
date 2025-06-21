@@ -1,0 +1,2 @@
+-- Seed data can be added here for development purposes
+-- This file is run after migrations during `supabase db reset`
