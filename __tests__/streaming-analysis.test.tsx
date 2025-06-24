@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react'
-import { useStreamingAnalysis } from '@/lib/hooks/use-streaming-analysis'
+import { useStreamingAnalysis } from '@/hooks/use-streaming-analysis'
 
 // Mock the hook
 jest.mock('@/lib/hooks/use-streaming-analysis')

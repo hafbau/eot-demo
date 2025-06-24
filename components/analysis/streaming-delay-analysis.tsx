@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useStreamingAnalysis } from '@/lib/hooks/use-streaming-analysis';
+import { useStreamingAnalysis } from '@/hooks/use-streaming-analysis';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';

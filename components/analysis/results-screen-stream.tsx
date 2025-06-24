@@ -18,7 +18,7 @@ import {
   FileText,
   AlertCircle
 } from "lucide-react"
-import { useStreamingAnalysis } from "@/lib/hooks/use-streaming-analysis"
+import { useStreamingAnalysis } from "@/hooks/use-streaming-analysis"
 import { ScheduleSummary, ExtractedDelayData, ImpactAnalysis } from "@/types/analysis"
 import { getScheduleSummary } from "@/lib/utils/storage"
 
