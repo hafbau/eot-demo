@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ZodError } from 'zod';
+import { createModuleLogger } from '@/lib/logger';
 
 export interface APIError {
   error: {
@@ -43,8 +44,10 @@ export function getStatusFromCode(code: string): number {
   return statusMap[code] || 500;
 }
 
+const log = createModuleLogger('error-handler');
+
 export function handleAPIError(error: unknown): NextResponse<APIError> {
-  console.error('API Error:', error);
+  log.error('API Error occurred', error);
 
   if (error instanceof ZodError) {
     return createAPIError(

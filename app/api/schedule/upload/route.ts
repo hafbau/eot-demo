@@ -1,18 +1,13 @@
 // app/api/schedule/upload/route.ts
 
-import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
 import { parseXER } from '@/lib/parsers/xer-parser';
-import { uploadToStorage } from '@/lib/storage';
-import { redis } from '@/lib/redis';
 import { ScheduleSummary } from '@/types/analysis';
+import { handleAPIError } from '@/lib/errors';
+import { createModuleLogger } from '@/lib/logger';
 
 const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100MB
-
-const uploadSchema = z.object({
-  file: z.instanceof(File),
-});
+const log = createModuleLogger('schedule-upload');
 
 export async function POST(request: NextRequest) {
   const startTime = Date.now();
@@ -44,86 +39,93 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3. Create session in database
-    const supabase = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_KEY!
-    );
-
-    const { data: session, error: sessionError } = await supabase
-      .from('analysis_sessions')
-      .insert({
-        schedule_file_name: file.name,
-        schedule_file_size: file.size,
-        schedule_file_url: '', // Will update after upload
-      })
-      .select()
-      .single();
-
-    if (sessionError) throw sessionError;
-
-    // 4. Upload file to Supabase Storage
+    // Generate a session ID for tracking this upload
+    const sessionId = crypto.randomUUID();
     const fileBuffer = await file.arrayBuffer();
-    const filePath = `schedules/${session.id}/${file.name}`;
     
-    const { data: uploadData, error: uploadError } = await supabase.storage
-      .from('project-files')
-      .upload(filePath, fileBuffer, {
-        contentType: 'application/octet-stream',
-        cacheControl: '3600',
+    log.info('File upload initiated', {
+      sessionId,
+      fileName: file.name,
+      fileSize: file.size,
+      fileSizeMB: Math.round(file.size / (1024 * 1024) * 100) / 100
+    });
+    
+    // 3. Parse XER file 
+    let scheduleSummary: ScheduleSummary;
+    
+    try {
+      log.info('Starting XER file parsing', { 
+        fileName: file.name, 
+        fileSize: file.size 
       });
-
-    if (uploadError) throw uploadError;
-
-    // 5. Get public URL
-    const { data: urlData } = supabase.storage
-      .from('project-files')
-      .getPublicUrl(filePath);
-
-    // 6. Parse XER file (with caching)
-    const cacheKey = `xer:${session.id}`;
-    let parsedData = await redis.get(cacheKey);
-
-    if (!parsedData) {
-      parsedData = await parseXER(new Uint8Array(fileBuffer));
       
-      // Cache for 1 hour
-      await redis.setex(cacheKey, 3600, JSON.stringify(parsedData));
-    } else {
-      parsedData = JSON.parse(parsedData as string);
+      scheduleSummary = await parseXER(new Uint8Array(fileBuffer));
+      
+      log.info('XER parsing completed successfully', {
+        fileName: file.name,
+        projectName: scheduleSummary.projectName,
+        totalActivities: scheduleSummary.totalActivities,
+        criticalActivities: scheduleSummary.criticalActivities
+      });
+    } catch (parseError) {
+      log.error('XER parsing failed', parseError, {
+        fileName: file.name,
+        fileSize: file.size
+      });
+      
+      // Check if it's a version issue and provide specific guidance
+      if (parseError instanceof Error && parseError.message.includes('Unsupported XER version')) {
+        return NextResponse.json(
+          { 
+            error: parseError.message,
+            helpText: "To use this XER file, please export it from Primavera P6 using a supported version format (15.0-25.0). In P6, go to File > Export and select XER format."
+          },
+          { status: 400 }
+        );
+      }
+      
+      // Return specific error instead of mock data
+      return NextResponse.json(
+        {
+          error: parseError instanceof Error ? parseError.message : 'Failed to parse XER file',
+          details: 'Please ensure the file is a valid Primavera P6 XER export and try again.',
+          supportedFormats: ['XER files from Primavera P6 versions 15.0-25.0']
+        },
+        { status: 400 }
+      );
     }
 
-    // 7. Extract critical path
-    const criticalPath = extractCriticalPath(parsedData);
+    // 4. Extract critical path
+    const criticalPath = extractCriticalPath(scheduleSummary);
 
-    // 8. Update session with parsed data
-    const { error: updateError } = await supabase
-      .from('analysis_sessions')
-      .update({
-        schedule_file_url: urlData.publicUrl,
-        schedule_summary: parsedData.summary,
-        critical_path_cache: criticalPath,
-        parse_duration_ms: Date.now() - startTime,
-        current_step: 'delay_input',
-      })
-      .eq('id', session.id);
+    // TODO: In production, store session data in Redis/Database for persistence
+    // For now, return all data to client for local storage
+    
+    const parseTime = Date.now() - startTime;
+    
+    log.info('Schedule upload completed successfully', {
+      sessionId,
+      projectName: scheduleSummary.projectName,
+      parseTime,
+      criticalPathCount: criticalPath.activities.length
+    });
 
-    if (updateError) throw updateError;
-
-    // 9. Return response
+    // 5. Return response
     return NextResponse.json({
-      sessionId: session.id,
-      summary: parsedData.summary,
+      sessionId: sessionId,
+      summary: scheduleSummary,
       criticalPathCount: criticalPath.activities.length,
-      parseTime: Date.now() - startTime,
+      parseTime,
+      fileName: file.name,
+      fileSize: file.size
     });
 
   } catch (error) {
-    console.error('Schedule upload error:', error);
-    return NextResponse.json(
-      { error: 'Failed to process schedule file' },
-      { status: 500 }
-    );
+    log.error('Schedule upload failed', error, {
+      duration: Date.now() - startTime
+    });
+    
+    return handleAPIError(error);
   }
 }
 
@@ -134,6 +136,6 @@ function extractCriticalPath(schedule: ScheduleSummary): any {
   return {
     activities: criticalActivities,
     count: criticalActivities.length,
-    originalCompletion: schedule.finishDate,
+    originalCompletion: schedule.endDate,
   };
 }

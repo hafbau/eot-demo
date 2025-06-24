@@ -6,23 +6,32 @@ import { useState, useCallback, type ChangeEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { UploadCloud, FileText, Loader2, XCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { apiClient, UploadResponse } from "@/lib/services/api-client"
+import { useRouter } from "next/navigation"
+import { storeScheduleSummary } from "@/lib/utils/storage"
 
 interface FileUploadScreenProps {
   onContinue: () => void
 }
 
 export default function FileUploadScreen({ onContinue }: FileUploadScreenProps) {
+  const router = useRouter()
   const [file, setFile] = useState<File | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loadingMessageIndex, setLoadingMessageIndex] = useState(0)
+  const [uploadProgress, setUploadProgress] = useState(0)
+  const [sessionId, setSessionId] = useState<string | null>(null)
+  const [uploadResponse, setUploadResponse] = useState<UploadResponse | null>(null)
 
   const loadingMessages = [
     "Reading schedule logic...",
     "Calculating float values...",
     "Mapping dependencies...",
     "Finding critical path...",
+    "Analyzing project structure...",
+    "Preparing data for analysis..."
   ]
 
   const handleFileChange = (selectedFile: File | null) => {
@@ -74,27 +83,69 @@ export default function FileUploadScreen({ onContinue }: FileUploadScreenProps) 
     }
   }
 
-  const handleContinue = () => {
+  const handleContinue = async () => {
     if (!file) return
+    
     setIsLoading(true)
-    // Simulate loading
-    const interval = setInterval(() => {
+    setError(null)
+    setUploadProgress(0)
+
+    // Start cycling through loading messages
+    const messageInterval = setInterval(() => {
       setLoadingMessageIndex((prevIndex) => (prevIndex + 1) % loadingMessages.length)
     }, 2000)
-    setTimeout(() => {
-      clearInterval(interval)
+
+    try {
+      const response = await apiClient.uploadSchedule(file, (progress) => {
+        setUploadProgress(progress)
+      })
+
+      setUploadResponse(response)
+      setSessionId(response.sessionId)
+      
+      // Store session data using the unified storage utility
+      localStorage.setItem('eot-session-id', response.sessionId)
+      
+      // Store the complete schedule summary (handles localStorage/IndexedDB automatically)
+      await storeScheduleSummary(response.sessionId, response.summary)
+      
+      clearInterval(messageInterval)
       setIsLoading(false)
+      
+      // Navigate to next step
       onContinue()
-    }, 8000) // Simulate 8 seconds of loading
+    } catch (err) {
+      console.error('Upload failed:', err)
+      clearInterval(messageInterval)
+      setIsLoading(false)
+      setError(err instanceof Error ? err.message : 'Upload failed')
+    }
   }
 
   if (isLoading) {
     return (
       <div className="bg-white rounded-lg p-48 shadow-card flex flex-col items-center justify-center min-h-[400px]">
         <Loader2 className="w-48 h-48 text-primary-blue animate-spin mb-16" />
-        <p className="text-body-lg font-medium text-text-primary mb-4">Analyzing {file?.name}...</p>{" "}
-        {/* Assuming 2,847 activities */}
-        <p className="text-body-reg text-text-secondary">{loadingMessages[loadingMessageIndex]}</p>
+        <p className="text-body-lg font-medium text-text-primary mb-4">Analyzing {file?.name}...</p>
+        <p className="text-body-reg text-text-secondary mb-4">{loadingMessages[loadingMessageIndex]}</p>
+        {uploadProgress > 0 && uploadProgress < 100 && (
+          <div className="w-full max-w-md mb-4">
+            <div className="bg-gray-200 rounded-full h-2">
+              <div 
+                className="bg-primary-blue h-2 rounded-full transition-all duration-300"
+                style={{ width: `${uploadProgress}%` }}
+              />
+            </div>
+            <p className="text-sm text-text-secondary mt-2 text-center">
+              Uploading... {Math.round(uploadProgress)}%
+            </p>
+          </div>
+        )}
+        {uploadResponse && (
+          <p className="text-sm text-success-green mt-2">
+            Found {uploadResponse.criticalPathCount} critical path activities
+          </p>
+        )}
       </div>
     )
   }
@@ -121,9 +172,14 @@ export default function FileUploadScreen({ onContinue }: FileUploadScreenProps) 
             <p className="text-body-sm text-text-secondary mt-4">Maximum file size: 100MB</p>
           </div>
           {error && (
-            <div className="mt-16 p-12 bg-error-banner-bg border border-error-banner-border rounded-md flex items-center text-red-700 text-body-sm">
-              <XCircle className="w-16 h-16 mr-8 shrink-0" />
-              {error}
+            <div className="mt-16 p-16 bg-error-banner-bg border border-error-banner-border rounded-md text-red-700">
+              <div className="flex items-start">
+                <XCircle className="w-16 h-16 mr-8 shrink-0 mt-1" />
+                <div className="flex-1">
+                  <div className="text-body-sm font-medium mb-2">Upload Error</div>
+                  <div className="text-body-sm whitespace-pre-line">{error}</div>
+                </div>
+              </div>
             </div>
           )}
         </>

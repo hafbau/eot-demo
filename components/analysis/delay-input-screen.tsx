@@ -2,11 +2,17 @@
 import { useState, useEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { Lightbulb, Brain, CalendarDays, HardHat, AlertCircle, Info, Edit3 } from "lucide-react"
+import { Switch } from "@/components/ui/switch"
+import { Label } from "@/components/ui/label"
+import { Lightbulb, Brain, CalendarDays, HardHat, AlertCircle, Info, Edit3, XCircle, Zap } from "lucide-react"
+import { apiClient, AnalysisResponse } from "@/lib/services/api-client"
+import { ScheduleSummary } from "@/types/analysis"
+import { getScheduleSummary } from "@/lib/utils/storage"
 
 interface DescribeDelayScreenProps {
   onBack: () => void // To navigate to "Upload Schedule"
   onContinue: () => void // To navigate to "Analysis Results"
+  onContinueStream?: () => void // To navigate to "Streaming Analysis Results"
 }
 
 const examplePills = [
@@ -36,45 +42,145 @@ interface ConfirmationData {
   confidence: number
 }
 
-export default function DescribeDelayScreen({ onBack, onContinue }: DescribeDelayScreenProps) {
+export default function DescribeDelayScreen({ onBack, onContinue, onContinueStream }: DescribeDelayScreenProps) {
   const [description, setDescription] = useState("")
   const [screenState, setScreenState] = useState<ScreenState>("input")
   const [processingMessageIndex, setProcessingMessageIndex] = useState(0)
+  const [useStreaming, setUseStreaming] = useState(true)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const [sessionId, setSessionId] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [scheduleSummary, setScheduleSummary] = useState<ScheduleSummary | null>(null)
+  const [projectInfo, setProjectInfo] = useState<{
+    projectName: string;
+    originalCompletion: string;
+    duration: number;
+    criticalActivities: number;
+  } | null>(null)
 
-  // Mock confirmation data - in a real app, this would come from AI
+  // AI-generated confirmation data
   const [confirmationData, setConfirmationData] = useState<ConfirmationData | null>(null)
+
+  // Initialize component with session data
+  useEffect(() => {
+    const loadSessionData = async () => {
+      const storedSessionId = localStorage.getItem('eot-session-id')
+      
+      if (!storedSessionId) {
+        setError('No session found. Please upload a schedule file first.')
+        return
+      }
+
+      try {
+        // Use the unified storage utility to get the complete schedule summary
+        const summary = await getScheduleSummary()
+        
+        if (!summary) {
+          setError('No project data found. Please upload a schedule file first.')
+          return
+        }
+
+        setSessionId(storedSessionId)
+        setScheduleSummary(summary)
+        
+        // Convert dates back from strings (in case they were serialized)
+        if (typeof summary.startDate === 'string') {
+          summary.startDate = new Date(summary.startDate)
+        }
+        if (typeof summary.endDate === 'string') {
+          summary.endDate = new Date(summary.endDate)
+        }
+        if (summary.dataDate && typeof summary.dataDate === 'string') {
+          summary.dataDate = new Date(summary.dataDate)
+        }
+        
+        summary.activities = summary.activities.map(activity => ({
+          ...activity,
+          startDate: typeof activity.startDate === 'string' ? new Date(activity.startDate) : activity.startDate,
+          endDate: typeof activity.endDate === 'string' ? new Date(activity.endDate) : activity.endDate
+        }))
+        
+        setProjectInfo({
+          projectName: summary.projectName,
+          originalCompletion: summary.endDate.toLocaleDateString(),
+          duration: Math.ceil((summary.endDate.getTime() - summary.startDate.getTime()) / (1000 * 60 * 60 * 24)),
+          criticalActivities: summary.criticalActivities || 0
+        })
+      } catch (error) {
+        console.error('Failed to load schedule summary:', error)
+        setError('Failed to load project data. Please upload a schedule file again.')
+      }
+    }
+    loadSessionData()
+  }, [])
 
   useEffect(() => {
     if (screenState === "processing") {
       const interval = setInterval(() => {
         setProcessingMessageIndex((prevIndex) => (prevIndex + 1) % processingMessages.length)
       }, 2000)
-      // Simulate AI processing
-      setTimeout(() => {
-        clearInterval(interval)
-        // Mock: Decide if confirmation is needed
-        const mockConfidence = Math.random() * 40 + 60 // Random confidence between 60-100
-        if (mockConfidence < 80 && description.length > 10) {
-          // Show confirmation if low confidence or ambiguous
-          setConfirmationData({
-            delayPeriod: "March 1 - March 15, 2024",
-            days: 15,
-            affectedActivity: "Foundation Pour Zone 3",
-            activityId: "A1340",
-            isCritical: true,
-            cause: "Client - Late Approval/Decision",
-            fidicClause: "FIDIC Clause 8.5 applies",
-            confidence: Math.round(mockConfidence),
-          })
-          setScreenState("confirmation")
-        } else {
-          onContinue() // Directly proceed if AI is confident
+      
+      // Perform actual AI analysis
+      const performAnalysis = async () => {
+        if (!sessionId || !description.trim() || !scheduleSummary) {
+          setError("Missing session data, description, or schedule information")
+          setScreenState("input")
+          return
         }
-      }, 8000) // Simulate 8 seconds of processing
+
+        try {
+          const response = await apiClient.analyzeDelay(sessionId, description, scheduleSummary)
+          
+          // Store analysis data for next step
+          localStorage.setItem('eot-analysis-id', response.analysisId)
+          localStorage.setItem('eot-analysis-data', JSON.stringify(response))
+
+          if (response.requiresConfirmation && response.extracted.confidence < 0.8) {
+            // Show confirmation screen for low confidence
+            const firstDelay = response.extracted.delays[0]
+            if (firstDelay) {
+              // Convert string dates to Date objects for processing
+              const startDate = new Date(firstDelay.startDate)
+              const endDate = new Date(firstDelay.endDate)
+              
+              // Find the actual affected activity from the schedule
+              const affectedActivity = firstDelay.affectedActivities[0] || "Unknown Activity"
+              const matchingActivity = scheduleSummary.activities.find(
+                activity => activity.name.toLowerCase().includes(affectedActivity.toLowerCase()) ||
+                           activity.taskCode === affectedActivity ||
+                           affectedActivity.toLowerCase().includes(activity.name.toLowerCase())
+              )
+              
+              setConfirmationData({
+                delayPeriod: `${startDate.toLocaleDateString()} - ${endDate.toLocaleDateString()}`,
+                days: Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)),
+                affectedActivity: matchingActivity?.name || affectedActivity,
+                activityId: matchingActivity?.taskCode || "TBD",
+                isCritical: matchingActivity?.isCritical || response.impact.criticalPathImpact.toLowerCase().includes('critical'),
+                cause: firstDelay.description,
+                fidicClause: "Contract clause TBD based on delay type",
+                confidence: Math.round(response.extracted.confidence * 100),
+              })
+              setScreenState("confirmation")
+            } else {
+              onContinue()
+            }
+          } else {
+            // High confidence, proceed directly
+            onContinue()
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Analysis failed')
+          setScreenState("input")
+        } finally {
+          clearInterval(interval)
+        }
+      }
+
+      performAnalysis()
       return () => clearInterval(interval)
     }
-  }, [screenState, onContinue, description])
+  }, [screenState, sessionId, description, scheduleSummary, onContinue])
 
   useEffect(() => {
     if (textareaRef.current) {
@@ -93,8 +199,22 @@ export default function DescribeDelayScreen({ onBack, onContinue }: DescribeDela
   }
 
   const handleAnalyzeImpact = () => {
-    if (description.trim() === "") return
-    setScreenState("processing")
+    if (description.trim() === "" || !sessionId || !scheduleSummary) {
+      setError("Please ensure a schedule file is uploaded and delay description is provided")
+      return
+    }
+    setError(null)
+    
+    // Store delay description for the results screen
+    localStorage.setItem('eot-delay-description', description)
+    
+    if (useStreaming && onContinueStream) {
+      // Go directly to streaming results
+      onContinueStream()
+    } else {
+      // Use traditional processing flow
+      setScreenState("processing")
+    }
   }
 
   const handleReviseDescription = () => {
@@ -137,10 +257,39 @@ export default function DescribeDelayScreen({ onBack, onContinue }: DescribeDela
         <p className="text-body-sm italic text-gray-400">Tip: Include dates and affected work areas</p>
       </div>
 
+      {error && (
+        <div className="mt-16 p-12 bg-error-banner-bg border border-error-banner-border rounded-md flex items-center text-red-700 text-body-sm">
+          <XCircle className="w-16 h-16 mr-8 shrink-0" />
+          {error}
+        </div>
+      )}
+
+      {/* Streaming Toggle */}
+      <div className="mt-24 p-16 bg-blue-50 border border-blue-200 rounded-lg">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-3">
+            <Zap className="w-5 h-5 text-blue-600" />
+            <div>
+              <Label htmlFor="streaming-mode" className="text-sm font-medium text-blue-800">
+                Real-time Analysis
+              </Label>
+              <p className="text-xs text-blue-600">
+                {useStreaming ? 'See analysis progress as it happens' : 'Traditional batch processing'}
+              </p>
+            </div>
+          </div>
+          <Switch
+            id="streaming-mode"
+            checked={useStreaming}
+            onCheckedChange={setUseStreaming}
+          />
+        </div>
+      </div>
+
       <div className="text-center mt-32">
         <Button
           onClick={handleAnalyzeImpact}
-          disabled={description.trim() === ""}
+          disabled={description.trim() === "" || !sessionId || !scheduleSummary}
           className="bg-primary-blue text-white hover:bg-primary-blue-hover px-32 py-16 text-body-lg font-medium rounded-md min-w-[200px] disabled:bg-border-neutral disabled:cursor-not-allowed hover:translate-y-[-1px] hover:shadow-button-hover transition-all"
         >
           Analyze Impact →
@@ -263,19 +412,21 @@ export default function DescribeDelayScreen({ onBack, onContinue }: DescribeDela
   return (
     <>
       {/* Schedule Summary Card */}
-      <div className="bg-bg-neutral p-20 rounded-lg mb-24">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center">
-          <div className="mb-8 sm:mb-0">
-            <p className="text-body-lg font-semibold text-text-primary">Project: Highway Extension Phase 2</p>
-            <p className="text-body-reg text-text-secondary">Duration: 548 days | Critical: 127 activities</p>
-          </div>
-          <div>
-            <p className="text-body-reg font-medium text-text-primary text-left sm:text-right">
-              Original Completion: March 15, 2025
-            </p>
+      {projectInfo && (
+        <div className="bg-bg-neutral p-20 rounded-lg mb-24">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center">
+            <div className="mb-8 sm:mb-0">
+              <p className="text-body-lg font-semibold text-text-primary">Project: {projectInfo.projectName}</p>
+              <p className="text-body-reg text-text-secondary">Duration: {projectInfo.duration} days | Critical: {projectInfo.criticalActivities} activities</p>
+            </div>
+            <div>
+              <p className="text-body-reg font-medium text-text-primary text-left sm:text-right">
+                Original Completion: {projectInfo.originalCompletion}
+              </p>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Primary Input Card / Processing / Confirmation */}
       {screenState === "input" && renderInputScreen()}

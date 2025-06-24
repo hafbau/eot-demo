@@ -2,8 +2,11 @@
 
 import type React from "react"
 
+import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
-import { AlertTriangle, Download } from "lucide-react"
+import { AlertTriangle, Download, Loader2, XCircle } from "lucide-react"
+import { apiClient } from "@/lib/services/api-client"
+import { ImpactAnalysis, ExtractedDelayData } from "@/types/analysis"
 
 interface AnalysisResultsScreenProps {
   onBack: () => void
@@ -40,22 +43,125 @@ const KeyFindingCard: React.FC<KeyFindingCardProps> = ({
 )
 
 export default function AnalysisResultsScreen({ onBack, onContinue }: AnalysisResultsScreenProps) {
+  const [analysisData, setAnalysisData] = useState<{
+    impact: ImpactAnalysis;
+    extracted: ExtractedDelayData;
+    session: any;
+  } | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [analysisId, setAnalysisId] = useState<string | null>(null)
+
+  useEffect(() => {
+    const loadAnalysisData = async () => {
+      const storedAnalysisId = localStorage.getItem('eot-analysis-id')
+      if (!storedAnalysisId) {
+        setError("No analysis found. Please go back and analyze your delay first.")
+        setIsLoading(false)
+        return
+      }
+
+      setAnalysisId(storedAnalysisId)
+
+      try {
+        const response = await apiClient.getAnalysis(storedAnalysisId)
+        setAnalysisData(response)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load analysis')
+      } finally {
+        setIsLoading(false)
+      }
+    }
+
+    loadAnalysisData()
+  }, [])
+
+  if (isLoading) {
+    return (
+      <div className="bg-white rounded-lg p-48 shadow-card flex flex-col items-center justify-center min-h-[400px]">
+        <Loader2 className="w-48 h-48 text-primary-blue animate-spin mb-16" />
+        <p className="text-body-lg font-medium text-text-primary mb-4">Loading analysis results...</p>
+      </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div className="bg-white rounded-lg p-48 shadow-card">
+        <div className="flex items-center mb-16 text-red-700">
+          <XCircle className="w-24 h-24 mr-12" />
+          <h2 className="text-h3 font-semibold">Error Loading Analysis</h2>
+        </div>
+        <p className="text-body-reg text-text-secondary mb-24">{error}</p>
+        <Button onClick={onBack} variant="outline">
+          ← Go Back
+        </Button>
+      </div>
+    )
+  }
+
+  if (!analysisData) {
+    return null
+  }
+
+  const { impact, extracted } = analysisData
+  const isCriticalImpact = impact.criticalPathImpact.toLowerCase().includes('critical')
+  
+  const calculateNewCompletionDate = (delayDays: number): string => {
+    // Default original completion date (this would come from session data in real app)
+    const originalDate = new Date("2025-03-15")
+    const newDate = new Date(originalDate.getTime() + delayDays * 24 * 60 * 60 * 1000)
+    return newDate.toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: 'short', 
+      day: 'numeric' 
+    })
+  }
+  
   return (
     <>
       {/* Impact Summary Card */}
-      <div className="bg-gradient-to-r from-alert-yellow-start to-alert-yellow-end border border-alert-yellow-border rounded-lg p-24 mb-24">
+      <div className={`border rounded-lg p-24 mb-24 ${
+        isCriticalImpact 
+          ? 'bg-gradient-to-r from-alert-yellow-start to-alert-yellow-end border-alert-yellow-border' 
+          : 'bg-gradient-to-r from-blue-50 to-blue-100 border-blue-200'
+      }`}>
         <div className="flex items-center">
-          <AlertTriangle className="w-24 h-24 text-alert-yellow-icon mr-12" />
-          <h2 className="text-h3 font-semibold text-alert-yellow-text">Critical Path Impact Detected</h2>
+          <AlertTriangle className={`w-24 h-24 mr-12 ${
+            isCriticalImpact ? 'text-alert-yellow-icon' : 'text-blue-600'
+          }`} />
+          <h2 className={`text-h3 font-semibold ${
+            isCriticalImpact ? 'text-alert-yellow-text' : 'text-blue-800'
+          }`}>
+            {isCriticalImpact ? 'Critical Path Impact Detected' : 'Schedule Impact Analyzed'}
+          </h2>
         </div>
       </div>
 
       {/* Key Findings Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-16 mb-24">
-        <KeyFindingCard value="15" label="Days of Extension" valueColor="text-primary-blue" />
-        <KeyFindingCard value="Mar 30, 2025" label="New Completion Date" valueColor="text-text-primary" />
-        <KeyFindingCard value="$750,000" label="Potential LD Exposure" valueColor="text-alert-red" />
-        <KeyFindingCard value="" label="" badge="HIGH CONFIDENCE" badgeBg="bg-success-green" badgeColor="text-white" />
+        <KeyFindingCard 
+          value={impact.projectDelay.toString()} 
+          label="Days of Extension" 
+          valueColor="text-primary-blue" 
+        />
+        <KeyFindingCard 
+          value={calculateNewCompletionDate(impact.projectDelay)} 
+          label="New Completion Date" 
+          valueColor="text-text-primary" 
+        />
+        <KeyFindingCard 
+          value={`$${impact.costImpact.toLocaleString()}`} 
+          label="Potential Cost Impact" 
+          valueColor="text-alert-red" 
+        />
+        <KeyFindingCard 
+          value="" 
+          label="" 
+          badge={`${Math.round(extracted.confidence * 100)}% CONFIDENCE`}
+          badgeBg={extracted.confidence > 0.8 ? "bg-success-green" : "bg-yellow-500"} 
+          badgeColor="text-white" 
+        />
       </div>
 
       {/* Detailed Analysis Section */}
@@ -63,21 +169,41 @@ export default function AnalysisResultsScreen({ onBack, onContinue }: AnalysisRe
         <h3 className="text-h3 font-semibold text-text-primary mb-16">Critical Path Analysis</h3>
         <div className="space-y-16">
           <div>
-            <h4 className="text-h4 font-medium text-text-primary mb-8">Impacted Activities</h4>
-            <ul className="list-disc list-inside text-body-reg text-text-secondary space-y-4 pl-8">
-              <li>A1340 - Foundation Pour Zone 3</li>
-              <li>A1380 - Underground Services Sector B</li>
-              <li>C2050 - Structural Steel Phase 1</li>
-            </ul>
-          </div>
-          <div>
-            <h4 className="text-h4 font-medium text-text-primary mb-8">Downstream Effects</h4>
-            <div className="text-body-reg text-text-secondary p-16 border border-dashed border-border-neutral rounded-md h-100 flex items-center justify-center">
-              [Simple Timeline Visualization Placeholder]
+            <h4 className="text-h4 font-medium text-text-primary mb-8">Delay Analysis</h4>
+            <div className="bg-bg-neutral p-16 rounded-md">
+              <p className="text-body-reg text-text-secondary mb-2">
+                <strong>Cause:</strong> {extracted.delays[0]?.description || "No description available"}
+              </p>
+              <p className="text-body-reg text-text-secondary mb-2">
+                <strong>Duration:</strong> {extracted.delays[0] ? 
+                  Math.ceil((new Date(extracted.delays[0].endDate).getTime() - new Date(extracted.delays[0].startDate).getTime()) / (1000 * 60 * 60 * 24))
+                  : 0} days
+              </p>
+              <p className="text-body-reg text-text-secondary">
+                <strong>Period:</strong> {extracted.delays[0] ? 
+                  `${new Date(extracted.delays[0].startDate).toLocaleDateString()} to ${new Date(extracted.delays[0].endDate).toLocaleDateString()}`
+                  : "Not specified"}
+              </p>
             </div>
           </div>
           <div>
-            <h4 className="text-h4 font-medium text-text-primary mb-8">Contractual Basis</h4>
+            <h4 className="text-h4 font-medium text-text-primary mb-8">Critical Path Impact</h4>
+            <div className="bg-bg-neutral p-16 rounded-md">
+              <p className="text-body-reg text-text-secondary">
+                {impact.criticalPathImpact}
+              </p>
+            </div>
+          </div>
+          <div>
+            <h4 className="text-h4 font-medium text-text-primary mb-8">Recommendations</h4>
+            <ul className="list-disc list-inside text-body-reg text-text-secondary space-y-4 pl-8">
+              {impact.recommendations.map((rec, index) => (
+                <li key={index}>{rec}</li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h4 className="text-h4 font-medium text-text-primary mb-8">AI Analysis Reasoning</h4>
             <div className="bg-bg-neutral p-16 border-l-4 border-primary-blue rounded-r-md">
               <p className="text-body-reg text-text-secondary italic">
                 &quot;The Contractor shall be entitled subject to Sub-Clause 20.1 [Contractor’s Claims] to an extension

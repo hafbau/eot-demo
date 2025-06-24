@@ -58,17 +58,16 @@ export default function ProgressIndicator({ currentStep }: ProgressIndicatorProp
           )
 
           return (
-            <>
+            <div key={step.id} className="flex items-center">
               {isClickable ? (
                 <Link
                   href={step.path}
-                  key={step.id}
                   className="group focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-blue rounded-md"
                 >
                   {stepContent}
                 </Link>
               ) : (
-                <div key={step.id} className="cursor-not-allowed">
+                <div className="cursor-not-allowed">
                   {stepContent}
                 </div>
               )}
@@ -81,7 +80,7 @@ export default function ProgressIndicator({ currentStep }: ProgressIndicatorProp
                   )}
                 />
               )}
-            </>
+            </div>
           )
         })}
       </div>
