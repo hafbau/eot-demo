@@ -8,6 +8,7 @@ import { ScheduleSummary } from '@/types/analysis';
 import { createModuleLogger } from '@/lib/logger';
 import { parseDelayForSchedule } from '@/lib/services/analysis/delay-parser';
 import { analyzeDelayImpact } from '@/lib/services/analysis/impact-analyzer';
+import { aiService } from '@/lib/services/ai-service';
 
 const log = createModuleLogger('delay-analysis');
 
@@ -62,7 +63,7 @@ export async function POST(request: NextRequest) {
       });
       
       extractedData = await parseDelayForSchedule(description, normalizedScheduleSummary);
-      impactAnalysis = await analyzeDelayImpact(extractedData, normalizedScheduleSummary);
+      impactAnalysis = await analyzeDelayImpact(extractedData, normalizedScheduleSummary, aiService);
       
       log.info('AI analysis completed successfully', {
         analysisId,

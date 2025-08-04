@@ -61,29 +61,36 @@ export async function parseDelayForSchedule(
 
 
 function enhanceWithScheduleData(
-  llmResult: any,
+  extractedData: ExtractedDelayData,
   relevantActivities: Activity[],
   analyzer: ScheduleAnalyzer
 ): ExtractedDelayData {
-  // Match LLM's affected activities to actual activity IDs
-  const matchedActivities = llmResult.affected_activities
-    .map((name: string) => {
-      const activity = relevantActivities.find(a => 
-        a.name.toLowerCase().includes(name.toLowerCase()) ||
-        a.id === name
-      );
-      return activity?.id;
-    })
-    .filter(Boolean);
+  // Enhance each delay with matched activity IDs
+  const enhancedDelays = extractedData.delays.map(delay => {
+    if (!delay.affectedActivities || delay.affectedActivities.length === 0) {
+      return delay;
+    }
+
+    // Match affected activities to actual activity IDs
+    const matchedActivities = delay.affectedActivities
+      .map((activityRef: string) => {
+        const activity = relevantActivities.find(a => 
+          a.name.toLowerCase().includes(activityRef.toLowerCase()) ||
+          a.id === activityRef ||
+          (a.taskCode && a.taskCode === activityRef)
+        );
+        return activity?.id;
+      })
+      .filter(Boolean) as string[];
+
+    return {
+      ...delay,
+      affectedActivities: matchedActivities.length > 0 ? matchedActivities : delay.affectedActivities
+    };
+  });
   
   return {
-    ...llmResult,
-    affected_activities: matchedActivities,
-    schedule_context: {
-      relevant_activities_count: relevantActivities.length,
-      wbs_areas_impacted: Array.from(new Set(
-        relevantActivities.map(a => analyzer['getWBSLevel1'](a.wbs || ''))
-      ))
-    }
+    ...extractedData,
+    delays: enhancedDelays
   };
 }

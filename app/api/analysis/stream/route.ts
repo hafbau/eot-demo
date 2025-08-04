@@ -2,6 +2,9 @@ import { NextRequest } from 'next/server';
 import { DelayAnalysisRequestSchema } from '@/lib/validators/analysis';
 import { createModuleLogger } from '@/lib/logger';
 import { aiService } from '@/lib/services/ai-service';
+import { analyzeDelayImpact } from '@/lib/services/analysis/impact-analyzer';
+import { parseDelayForSchedule } from '@/lib/services/analysis/delay-parser';
+import { ScheduleSummary } from '@/types/analysis';
 
 const log = createModuleLogger('stream-delay-analysis');
 
@@ -38,53 +41,8 @@ export async function POST(request: NextRequest) {
     let extractedData, impactAnalysis;
     
     try {
-      // First, do a quick preprocessing to get basic info
-      const wbsContext = Array.from(new Set(normalizedScheduleSummary.activities.map(a => a.wbs || 'Unknown'))).join('\n');
-      
-      const quickAnalysis = await aiService.preprocessDelayInfo(
-        description,
-        wbsContext,
-        normalizedScheduleSummary,
-        {
-          currentPhase: 'Construction',
-          activeAreas: Array.from(new Set(normalizedScheduleSummary.activities.filter(a => a.isCritical).map(a => a.wbs || 'Unknown'))).slice(0, 5)
-        }
-      );
-
-      // Get relevant activities based on the quick analysis
-      const relevantActivities = normalizedScheduleSummary.activities.filter(a => 
-        a.isCritical || 
-        quickAnalysis.wbsLevel1.some(wbs => a.wbs?.includes(wbs)) ||
-        quickAnalysis.keywords.some(keyword => a.name.toLowerCase().includes(keyword.toLowerCase()))
-      ).slice(0, 50);
-
-      // Create WBS groups
-      const wbsGroups = new Map<string, Activity[]>();
-      relevantActivities.forEach(activity => {
-        const wbs = activity.wbs || 'Unknown';
-        if (!wbsGroups.has(wbs)) {
-          wbsGroups.set(wbs, []);
-        }
-        wbsGroups.get(wbs)!.push(activity);
-      });
-
-      // Extract delay information
-      extractedData = await aiService.extractDelayInformation(
-        description,
-        normalizedScheduleSummary,
-        relevantActivities,
-        wbsGroups,
-        quickAnalysis,
-        'current',
-        { stream: false } // Don't stream for now to simplify
-      );
-
-      // Analyze impact
-      impactAnalysis = await aiService.analyzeDelayImpact(
-        extractedData,
-        normalizedScheduleSummary,
-        { stream: false }
-      );
+      extractedData = await parseDelayForSchedule(description, normalizedScheduleSummary as ScheduleSummary);
+      impactAnalysis = await analyzeDelayImpact(extractedData, normalizedScheduleSummary as ScheduleSummary, aiService);
 
     } catch (aiError) {
       log.error('AI analysis failed', aiError);
